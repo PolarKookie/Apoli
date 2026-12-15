@@ -154,6 +154,9 @@ public final class EntityConditions {
         ConditionTypes.ENTITY.register(Apoli.id("gui_slot"), new GuiSlotCondition());
         ConditionTypes.ENTITY.register(Apoli.id("raycast"), new RaycastEntityCondition());
 
+        ConditionTypes.ENTITY.register(Apoli.id("looking_at_sun"), new LookingAtSunCondition());
+        ConditionTypes.ENTITY.register(Apoli.id("looking_at_moon"), new LookingAtMoonCondition());
+
 
         ConditionTypes.ENTITY.register(Apoli.id("attached_to_rope"), new AttachedToRopeCondition());
         ConditionTypes.ENTITY.register(Apoli.id("disguised"), new DisguisedCondition());

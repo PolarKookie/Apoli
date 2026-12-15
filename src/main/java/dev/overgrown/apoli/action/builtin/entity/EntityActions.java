@@ -186,6 +186,10 @@ public final class EntityActions {
         ActionTypes.ENTITY.register(Apoli.id("grant_skill_tree"), new GrantSkillTreeAction());
         ActionTypes.ENTITY.register(Apoli.id("revoke_skill_tree"), new RevokeSkillTreeAction());
 
+        ActionTypes.ENTITY.register(Apoli.id("execute_towards_moon"), new ExecuteTowardsMoonAction());
+        ActionTypes.ENTITY.register(Apoli.id("execute_towards_sun"), new ExecuteTowardsSunAction());
+        ActionTypes.ENTITY.register(Apoli.id("set_health"), new SetHealthAction());
+
         if (ModCompat.anyAccessory()) {
             ActionTypes.ENTITY.register(Apoli.id("modify_accessory"), new ModifyAccessoryAction(),
                 AliasingOptions.builder().addTypeAlias(Apoli.id("modify_trinket")).build());
