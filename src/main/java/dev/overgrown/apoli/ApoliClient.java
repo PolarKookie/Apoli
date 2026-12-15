@@ -79,6 +79,8 @@ public final class ApoliClient implements ClientModInitializer {
                 ? dev.overgrown.apoli.client.ClientPowerState.getCooldown(powerId)
                 : 0);
 
+        dev.overgrown.apoli.condition.builtin.entity.FpsCondition.setClientFps(() -> net.minecraft.client.Minecraft.getInstance().getFps());
+
         HeldKeys.setClientLookup((entity, key, grace) ->
             entity == Minecraft.getInstance().player && KeyPressWatcher.isLocalHeld(key, grace));
         KeyPressWatcher.setSender(keys -> {
@@ -91,6 +93,53 @@ public final class ApoliClient implements ClientModInitializer {
             FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
             new dev.overgrown.apoli.network.payload.PowerReleaseC2S(power).write(buf);
             ClientPlayNetworking.send(dev.overgrown.apoli.network.payload.PowerReleaseC2S.CHANNEL, buf);
+        });
+
+        dev.overgrown.apoli.data.expr.ScreenMetrics.setSource(new dev.overgrown.apoli.data.expr.ScreenMetrics.Source() {
+            @Override
+            public boolean available() {
+                return com.mojang.blaze3d.systems.RenderSystem.isOnRenderThread();
+            }
+
+            @Override
+            public double guiScale() {
+                return net.minecraft.client.Minecraft.getInstance().getWindow().getGuiScale();
+            }
+
+            @Override
+            public double guiWidth() {
+                return net.minecraft.client.Minecraft.getInstance().getWindow().getGuiScaledWidth();
+            }
+
+            @Override
+            public double guiHeight() {
+                return net.minecraft.client.Minecraft.getInstance().getWindow().getGuiScaledHeight();
+            }
+
+            @Override
+            public double windowWidth() {
+                return net.minecraft.client.Minecraft.getInstance().getWindow().getWidth();
+            }
+
+            @Override
+            public double windowHeight() {
+                return net.minecraft.client.Minecraft.getInstance().getWindow().getHeight();
+            }
+        });
+        dev.overgrown.apoli.power.builtin.ItemOnItemHandler.setCreativeRelay((player, slot, carried, primary) -> {
+            if (!ClientPlayNetworking.canSend(dev.overgrown.apoli.network.payload.ItemOnItemC2S.CHANNEL)) return false;
+            net.minecraft.world.inventory.InventoryMenu menu = player.inventoryMenu;
+            if (slot.index < 0 || slot.index >= menu.slots.size() || menu.slots.get(slot.index) != slot) return false;
+            FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+            new dev.overgrown.apoli.network.payload.ItemOnItemC2S(slot.index, primary, carried.copy()).write(buf);
+            ClientPlayNetworking.send(dev.overgrown.apoli.network.payload.ItemOnItemC2S.CHANNEL, buf);
+            return true;
+        });
+        ClientPlayNetworking.registerGlobalReceiver(dev.overgrown.apoli.network.payload.CarriedItemS2C.CHANNEL, (mc, handler, buf, sender) -> {
+            dev.overgrown.apoli.network.payload.CarriedItemS2C payload = dev.overgrown.apoli.network.payload.CarriedItemS2C.read(buf);
+            mc.execute(() -> {
+                if (mc.player != null) mc.player.containerMenu.setCarried(payload.stack());
+            });
         });
 
         ClientPlayNetworking.registerGlobalReceiver(CustomEffectNetworking.SyncCustomEffectsPacket.CHANNEL, (mc, listener, byteBuf, sender) -> SyncCustomEffectRegistry.sync(mc, byteBuf, sender));
@@ -154,6 +203,18 @@ public final class ApoliClient implements ClientModInitializer {
                     dev.overgrown.apoli.network.payload.BlockGlowsS2C.read(buf);
                 mc.execute(() -> dev.overgrown.apoli.client.glow.ClientBlockGlows.apply(glows));
             });
+
+        ClientPlayNetworking.registerGlobalReceiver(dev.overgrown.apoli.mobai.PilotNetwork.RoutePayload.CHANNEL, (mc, handler, buf, sender) -> {
+            dev.overgrown.apoli.mobai.PilotNetwork.RoutePayload payload = dev.overgrown.apoli.mobai.PilotNetwork.RoutePayload.read(buf);
+            mc.execute(() -> dev.overgrown.apoli.mobai.client.PilotClient.receive(payload));
+        });
+        ClientPlayNetworking.registerGlobalReceiver(dev.overgrown.apoli.mobai.PilotNetwork.DrivePayload.CHANNEL, (mc, handler, buf, sender) -> {
+            dev.overgrown.apoli.mobai.PilotNetwork.DrivePayload payload = dev.overgrown.apoli.mobai.PilotNetwork.DrivePayload.read(buf);
+            mc.execute(() -> dev.overgrown.apoli.mobai.client.PilotClient.receive(payload));
+        });
+        dev.overgrown.apoli.mobai.client.PilotClient.init();
+        net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(
+            dev.overgrown.apoli.mobai.PlayerPilot.TYPE, net.minecraft.client.renderer.entity.NoopRenderer::new);
 
         ClientPlayNetworking.registerGlobalReceiver(PowerActivatedS2C.CHANNEL, (mc, handler, buf, sender) -> {
             PowerActivatedS2C payload = PowerActivatedS2C.read(buf);
@@ -279,6 +340,11 @@ public final class ApoliClient implements ClientModInitializer {
             mc.execute(() -> dev.overgrown.apoli.client.gui.GuiNet.applyState(payload));
         });
 
+        ClientPlayNetworking.registerGlobalReceiver(dev.overgrown.apoli.strings.GuiStringsPayload.CHANNEL, (mc, handler, buf, sender) -> {
+            dev.overgrown.apoli.strings.GuiStringsPayload payload = dev.overgrown.apoli.strings.GuiStringsPayload.read(buf);
+            mc.execute(() -> dev.overgrown.apoli.strings.client.ClientGuiStrings.receive(payload));
+        });
+
         ClientPlayNetworking.registerGlobalReceiver(dev.overgrown.apoli.network.payload.ForceKeyS2C.CHANNEL, (mc, handler, buf, sender) -> {
             dev.overgrown.apoli.network.payload.ForceKeyS2C payload = dev.overgrown.apoli.network.payload.ForceKeyS2C.read(buf);
             mc.execute(() -> dev.overgrown.apoli.client.ForcedKeys.force(payload.key(), payload.duration(), payload.release()));
@@ -366,6 +432,8 @@ public final class ApoliClient implements ClientModInitializer {
             .registerReloadListener(dev.overgrown.apoli.client.render.AnimationManager.INSTANCE);
         dev.overgrown.apoli.packassets.client.ClientPackTextures.init();
         dev.overgrown.apoli.packassets.client.ClientPackAssets.init();
+        dev.overgrown.apoli.client.retexture.RetextureClient.init();
+        dev.overgrown.apoli.strings.client.ClientGuiStrings.registerEvents();
 
         if (dev.overgrown.apoli.compat.ModCompat.LAMBDYNLIGHTS) {
             dev.overgrown.apoli.compat.lambdynlights.LambDynamicLightsCompat.init();

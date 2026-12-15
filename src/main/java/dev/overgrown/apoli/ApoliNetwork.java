@@ -1,5 +1,6 @@
 package dev.overgrown.apoli;
 
+import dev.overgrown.apoli.action.EntityAction;
 import dev.overgrown.apoli.network.payload.ApplyVelocityS2C;
 import dev.overgrown.apoli.network.payload.DisguiseUpdateS2C;
 import dev.overgrown.apoli.network.payload.PowerActivatedS2C;
@@ -12,7 +13,6 @@ import dev.overgrown.apoli.network.payload.RopeDeleteS2C;
 import dev.overgrown.apoli.network.payload.RopeVerletLengthS2C;
 import dev.overgrown.apoli.network.payload.SyncEntityPowersS2C;
 import dev.overgrown.apoli.network.payload.SyncKeybindsS2C;
-import dev.overgrown.apoli.network.payload.SyncPowersS2C;
 import io.netty.buffer.Unpooled;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -318,13 +318,44 @@ public final class ApoliNetwork {
     public static void openRadialMenu(ServerPlayer player,
                                       java.util.Optional<ResourceLocation> sprite,
                                       java.util.List<dev.overgrown.apoli.network.payload.RadialMenuOpenS2C.Entry> display,
-                                      java.util.List<dev.overgrown.apoli.action.EntityAction> actions) {
+                                      java.util.List<dev.overgrown.apoli.action.EntityAction> actions,
+                                      java.util.Optional<EntityAction> onClose,
+                                      boolean closeable) {
         if (!connected(player)) return;
         if (!ServerPlayNetworking.canSend(player, dev.overgrown.apoli.network.payload.RadialMenuOpenS2C.CHANNEL)) return;
-        int nonce = dev.overgrown.apoli.radial.RadialMenuManager.open(player, actions);
+        int nonce = dev.overgrown.apoli.radial.RadialMenuManager.open(player, actions, onClose);
         dev.overgrown.apoli.network.payload.RadialMenuOpenS2C payload =
-            new dev.overgrown.apoli.network.payload.RadialMenuOpenS2C(nonce, sprite, display);
+            new dev.overgrown.apoli.network.payload.RadialMenuOpenS2C(nonce, sprite, fillTooltips(display, player), closeable);
         send(player, dev.overgrown.apoli.network.payload.RadialMenuOpenS2C.CHANNEL, payload::write);
+    }
+
+    private static java.util.List<dev.overgrown.apoli.network.payload.RadialMenuOpenS2C.Entry> fillTooltips(
+        java.util.List<dev.overgrown.apoli.network.payload.RadialMenuOpenS2C.Entry> display, ServerPlayer player) {
+        java.util.List<dev.overgrown.apoli.network.payload.RadialMenuOpenS2C.Entry> out = null;
+        for (int i = 0; i < display.size(); i++) {
+            dev.overgrown.apoli.network.payload.RadialMenuOpenS2C.Entry e = display.get(i);
+            if (e.tooltip().isEmpty()) continue;
+            java.util.Optional<net.minecraft.network.chat.Component> tooltip =
+                dev.overgrown.apoli.strings.StrFill.component(e.tooltip(), player);
+            if (tooltip == e.tooltip()) continue;
+            if (out == null) out = new java.util.ArrayList<>(display);
+            out.set(i, new dev.overgrown.apoli.network.payload.RadialMenuOpenS2C.Entry(e.item(), e.buttonTexture(), e.icon(),
+                e.highlightIcon(), e.highlightButtonTexture(), tooltip, e.distance(), e.velocity(), e.buttonWidth(),
+                e.buttonHeight(), e.iconWidth(), e.iconHeight(), e.itemWidth(), e.itemHeight(), e.offsetX(), e.offsetY(),
+                e.angle()));
+        }
+        return out == null ? display : out;
+    }
+
+    public static void sendGuiStrings(ServerPlayer recipient, dev.overgrown.apoli.strings.GuiStringsPayload payload) {
+        if (connected(recipient) && ServerPlayNetworking.canSend(recipient, dev.overgrown.apoli.strings.GuiStringsPayload.CHANNEL)) {
+            send(recipient, dev.overgrown.apoli.strings.GuiStringsPayload.CHANNEL, payload::write);
+        }
+    }
+
+    public static void sendCarriedItem(ServerPlayer player, net.minecraft.world.item.ItemStack stack) {
+        if (!ServerPlayNetworking.canSend(player, dev.overgrown.apoli.network.payload.CarriedItemS2C.CHANNEL)) return;
+        send(player, dev.overgrown.apoli.network.payload.CarriedItemS2C.CHANNEL, new dev.overgrown.apoli.network.payload.CarriedItemS2C(stack)::write);
     }
 
     private static void send(ServerPlayer recipient, ResourceLocation channel, java.util.function.Consumer<FriendlyByteBuf> writer) {

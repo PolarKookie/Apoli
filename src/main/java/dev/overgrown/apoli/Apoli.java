@@ -82,6 +82,7 @@ public final class Apoli implements ModInitializer {
         ConditionTypes.bootstrap();
         ActionTypes.bootstrap();
         PowerTypes.bootstrap();
+        dev.overgrown.apoli.strings.StringTypes.register();
         if (!dev.overgrown.apoli.compat.ModCompat.BIRDSONG) {
             dev.overgrown.apoli.compat.birdsong.BirdsongPlaceholders.register();
         }
@@ -101,6 +102,7 @@ public final class Apoli implements ModInitializer {
         }
         dev.overgrown.apoli.attribute.ApoliAttributes.register();
         dev.overgrown.apoli.entity.ApoliEntities.register();
+        dev.overgrown.apoli.mobai.PlayerPilot.register();
         dev.overgrown.apoli.gui.ApoliMenus.register();
         dev.overgrown.apoli.particle.ApoliParticles.register();
         dev.overgrown.apoli.item.ApoliLootFunctions.register();
@@ -182,6 +184,8 @@ public final class Apoli implements ModInitializer {
             dev.overgrown.apoli.entity.PlayerModelTypes.clear();
             dev.overgrown.apoli.tick.TickRates.clear();
             DelayedActionQueue.clear();
+            dev.overgrown.apoli.entity.PendingTeleports.clear();
+            dev.overgrown.apoli.mobai.PlayerAi.clear();
             if (dev.overgrown.apoli.compat.ModCompat.EXPOSURE) dev.overgrown.apoli.compat.exposure.PictureRequests.clear();
             dev.overgrown.apoli.rope.RopeManager.clear();
             dev.overgrown.apoli.power.builtin.ModifyPlayerSpawnHandler.clearCache();
@@ -206,6 +210,7 @@ public final class Apoli implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, registry, env) -> {
             ApoliPowerCommand.register(dispatcher);
             ApoliResourceCommand.register(dispatcher);
+            dev.overgrown.apoli.gamerule.DataGameRules.registerCommand(dispatcher);
             dev.overgrown.apoli.command.ApoliSkillTreeCommand.register(dispatcher);
             dev.overgrown.apoli.command.ApoliDisguiseCommand.register(dispatcher);
             dev.overgrown.apoli.command.ApoliCloneCommand.register(dispatcher);
@@ -251,6 +256,7 @@ public final class Apoli implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(Apoli::onServerTick);
         dev.overgrown.apoli.packassets.PackTextures.init();
         dev.overgrown.apoli.packassets.PackAssets.init();
+        dev.overgrown.apoli.strings.StringHooks.register();
 
         EntityElytraEvents.CUSTOM.register((entity, tickElytra) ->
             PowerLookup.hasActive(entity, dev.overgrown.apoli.power.ApoliIds.ELYTRA_FLIGHT));
@@ -391,12 +397,23 @@ public final class Apoli implements ModInitializer {
                     dev.overgrown.apoli.radial.RadialMenuManager.select(player, payload.nonce(), payload.index()));
             });
 
+        ServerPlayNetworking.registerGlobalReceiver(dev.overgrown.apoli.network.payload.ItemOnItemC2S.CHANNEL,
+            (server, player, handler, buf, sender) -> {
+                dev.overgrown.apoli.network.payload.ItemOnItemC2S payload = dev.overgrown.apoli.network.payload.ItemOnItemC2S.read(buf);
+                server.execute(() -> {
+                    net.minecraft.world.item.ItemStack carried = dev.overgrown.apoli.power.builtin.ItemOnItemHandler
+                        .creativeClick(player, payload.slot(), payload.primary(), payload.carried());
+                    if (carried != null) ApoliNetwork.sendCarriedItem(player, carried);
+                });
+            });
+
         ServerPlayNetworking.registerGlobalReceiver(dev.overgrown.apoli.network.payload.JumpC2S.CHANNEL,
             (server, player, handler, buf, sender) ->
                 server.execute(() -> dev.overgrown.apoli.power.builtin.ModifyJumpHandler.onPlayerJumped(player)));
 
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             HeldKeys.clearServer(handler.player.getUUID());
+            dev.overgrown.apoli.mobai.PlayerAi.forget(handler.player.getUUID());
             dev.overgrown.apoli.entity.OfflinePlayers.forget(handler.player.getUUID());
             dev.overgrown.apoli.dev.DevMode.forget(handler.player.getUUID());
             dev.overgrown.apoli.network.ProtocolCompat.forget(handler.player.getUUID());
@@ -437,6 +454,7 @@ public final class Apoli implements ModInitializer {
                         ApoliNetwork.sendSkillState(player);
                     }
                     dev.overgrown.apoli.network.PowerSyncCache.onProtocolEcho(player);
+                    dev.overgrown.apoli.strings.StringResourcePower.resync(player);
                     CustomEffectNetworking.syncIfPending(player, server.isSingleplayerOwner(player.getGameProfile()));
                 });
             });
@@ -484,6 +502,7 @@ public final class Apoli implements ModInitializer {
                     ApoliNetwork.sendKeybinds(sp, SyncKeybindsS2C.fromCurrent());
                     ApoliNetwork.sendPowers(sp);
                     sendEntitySync(sp);
+                    dev.overgrown.apoli.power.PowerResources.resendCooldowns(sp);
                     if (dev.overgrown.apoli.compat.ModCompat.PUFFISH_SKILLS) {
                         dev.overgrown.apoli.compat.skills.SkillsCompat.onJoin(sp);
                     }
@@ -609,6 +628,7 @@ public final class Apoli implements ModInitializer {
 
     private static void onServerTick(MinecraftServer server) {
         DelayedActionQueue.tick();
+        dev.overgrown.apoli.entity.PendingTeleports.tick(server.getTickCount());
         if (dev.overgrown.apoli.compat.ModCompat.EXPOSURE) dev.overgrown.apoli.compat.exposure.PictureRequests.tick(server);
         dev.overgrown.apoli.keybind.HeldKeys.tickForced(server);
         dev.overgrown.apoli.rope.RopeManager.tick(server);
@@ -642,6 +662,7 @@ public final class Apoli implements ModInitializer {
             if (impl.isEmpty()) PoweredEntities.unregister(entity);
         });
         dev.overgrown.apoli.power.PowerTypeUsage.endSweep();
+        dev.overgrown.apoli.mobai.PlayerAi.endTick();
         dev.overgrown.apoli.power.builtin.ModifyEnchantmentLevelHandler.endScan();
         CustomEffectRegistry.tick(server);
         dev.overgrown.apoli.block.GhostBlocks.tick(server);
@@ -756,7 +777,8 @@ public final class Apoli implements ModInitializer {
             inv.open(payload.power(), cfg, player, impl);
         } else if (type instanceof StationPower<?>) {
             StationPower.open(payload.power(), player);
-        } else if (type instanceof dev.overgrown.apoli.power.builtin.GuiPower) {
+        } else if (type instanceof dev.overgrown.apoli.power.builtin.GuiPower && loaded.config() instanceof dev.overgrown.apoli.power.builtin.GuiPower.Config gui
+            && gui.openWithKey()) {
             dev.overgrown.apoli.power.builtin.GuiPower.open(payload.power(), player);
         }
     }
